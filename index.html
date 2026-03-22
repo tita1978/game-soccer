@@ -1,0 +1,282 @@
+<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>5人制サッカー</title>
+<style>
+body{background:#0b6623;display:flex;justify-content:center;align-items:flex-start;height:100vh;font-family:sans-serif;margin:0;padding:10px;overflow-x:hidden;-webkit-tap-highlight-color:transparent;padding-top:70px;}
+#statusBar{position:fixed;top:0;left:0;width:100%;background:#fff;color:#000;padding:8px 0;text-align:center;font-size:20px;font-weight:bold;border-bottom:2px solid #ccc;z-index:9999;}
+.turnArrow{font-size:22px;font-weight:bold;opacity:.25;transition:opacity .2s;margin:0 6px;}
+.turnActive{opacity:1;}
+#statusScore{padding:4px 12px;border-radius:4px;background:linear-gradient(to right,#007bff 0%,#007bff 18%,#fff 18%,#fff 82%,#ff0033 82%,#ff0033 100%);}
+#statusTime{margin-left:12px;font-weight:600;}
+#goalEffect{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:60px;font-weight:bold;color:#fff;background:rgba(0,0,0,.7);padding:20px 40px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .4s;z-index:99999;}
+#kickoffBanner{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);background:#fff;color:#000;padding:18px 40px;font-size:40px;font-weight:bold;border-radius:12px;opacity:0;pointer-events:none;transition:opacity .5s;z-index:99999;box-shadow:0 0 20px rgba(0,0,0,.4);}
+.ballGoalAnim{transition:transform .5s ease-out,opacity .5s;}
+#container{display:flex;gap:20px;width:100%;max-width:1200px;}
+@media(max-width:800px){#container{flex-direction:column;align-items:center;}}
+#board{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(9,1fr);gap:2px;background:#fff;padding:5px;aspect-ratio:7/9;}
+@media(min-width:801px){#board{height:90vh;max-height:900px;}}
+@media(max-width:800px){#board{width:85vw;}}
+.cell{background:#1e7f34;display:flex;justify-content:center;align-items:center;font-size:26px;color:#fff;position:relative;cursor:pointer;}
+.selected{outline:3px solid yellow;}
+.highlight{outline:3px solid orange;}
+.ball{position:absolute;font-size:20px;bottom:2px;right:2px;}
+#info{color:#fff;font-size:16px;max-width:320px;}
+@media(max-width:800px){#info{text-align:center;font-size:18px;}}
+#message{margin-top:10px;min-height:24px;}
+#rulesBox{margin-top:15px;background:rgba(0,0,0,.35);padding:10px;border-radius:10px;cursor:pointer;border:1px solid rgba(255,255,255,.2);font-size:14px;}
+#rulesHeader{display:flex;justify-content:space-between;font-weight:bold;}
+#rulesContent{margin-top:8px;line-height:1.5;display:none;}
+</style></head>
+
+<body>
+<div id="statusBar">
+  <span id="arrowBlue" class="turnArrow">◀</span>
+  <span id="statusScore">🔵 0 - 0 🔴</span>
+  <span id="arrowRed" class="turnArrow">▶</span>
+  <span id="statusTime">前半 0分</span>
+</div>
+
+<div id="goalEffect">GOAL!!</div>
+<div id="kickoffBanner"></div>
+
+<div id="container">
+  <div id="board"></div>
+  <div id="info">
+    <div>ターン: <span id="turn">青</span></div>
+    <div>時間: <span id="timeText">前半 0分</span></div>
+    <div style="margin-top:4px;">青=🔵 赤=🔴 ボール=⚽</div>
+    <div style="margin-top:6px;">青の得点: <span id="blueScore">0</span></div>
+    <div>赤の得点: <span id="redScore">0</span></div>
+
+    <div id="rulesBox">
+      <div id="rulesHeader"><div>ルール説明</div><span id="rulesToggleText">クリックで開く ▼</span></div>
+      <div id="rulesContent">
+        <b>【基本】</b><ul><li>1ターン=1分</li><li>前後半45分</li><li>後半は逆側がキックオフ</li></ul>
+        <b>【移動】</b><ul><li>8方向に1マス</li><li>非保持者はゴールエリア禁止</li></ul>
+        <b>【パス】</b><ul><li>直線で間に誰もいなければ可</li></ul>
+        <b>【奪取】</b><ul><li>縦or横に2人で挟むと奪取</li></ul>
+        <b>【ゴール】</b><ul><li>ボールが入れば得点</li><li>5秒後リセット</li></ul>
+      </div>
+    </div>
+
+    <div id="message"></div>
+  </div>
+</div>
+
+<script>
+const boardEl=document.getElementById("board"),turnEl=document.getElementById("turn"),messageEl=document.getElementById("message"),blueScoreEl=document.getElementById("blueScore"),redScoreEl=document.getElementById("redScore"),timeTextEl=document.getElementById("timeText");
+let turn="blue",blueScore=0,redScore=0,rows=9,cols=7,goalCols=[2,3,4],board,ball,minute=0,half=1;
+let selected=null,highlights=[];
+
+function showBanner(text,duration){
+  const b=document.getElementById("kickoffBanner");
+  b.textContent=text;
+  b.style.opacity=1;
+  setTimeout(()=>b.style.opacity=0,duration);
+}
+
+function updateTurnArrow(){
+  const b=document.getElementById("arrowBlue"),r=document.getElementById("arrowRed");
+  if(turn==="blue"){b.classList.add("turnActive");r.classList.remove("turnActive");}
+  else{r.classList.add("turnActive");b.classList.remove("turnActive");}
+}
+
+function showGoal(){
+  const g=document.getElementById("goalEffect");
+  g.style.opacity=1;
+  setTimeout(()=>g.style.opacity=0,1000);
+}
+
+function animateBallToGoal(targetR){
+  const cells=document.querySelectorAll(".cell"),idx=ball.r*cols+ball.c,cell=cells[idx];
+  if(!cell)return;
+  const b=cell.querySelector(".ball");
+  if(!b)return;
+  const dy=targetR===0?-60:60;
+  b.classList.add("ballGoalAnim");
+  b.style.transform=`translate(0px,${dy}px)`;
+  b.style.opacity="0";
+}
+
+function updateTimeDisplay(){
+  timeTextEl.textContent=half===1?`前半 ${minute}分`:`後半 ${minute-45}分`;
+  document.getElementById("statusTime").textContent=timeTextEl.textContent;
+}
+
+function initBoard(kickoff){
+  board=Array.from({length:rows},()=>Array(cols).fill(""));
+  [[7,1],[7,3],[7,5],[6,2],[6,4]].forEach(([r,c])=>board[r][c]="B");
+  [[1,1],[1,3],[1,5],[2,2],[2,4]].forEach(([r,c])=>board[r][c]="R");
+  ball = kickoff==="blue" ? {r:7,c:3} : {r:1,c:3};
+}
+
+function render(){
+  boardEl.innerHTML="";
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+    const cell=document.createElement("div");
+    cell.className="cell";
+    if(r===0&&goalCols.includes(c))cell.style.background="#aa4444";
+    if(r===8&&goalCols.includes(c))cell.style.background="#4466aa";
+    const v=board[r][c];
+    if(v==="B")cell.textContent="🔵";
+    if(v==="R")cell.textContent="🔴";
+    if(ball.r===r&&ball.c===c){
+      const b=document.createElement("div");
+      b.textContent="⚽";b.className="ball";cell.appendChild(b);
+    }
+    if(selected&&selected.r===r&&selected.c===c)cell.classList.add("selected");
+    if(highlights.some(h=>h.r===r&&h.c===c))cell.classList.add("highlight");
+    cell.onclick=()=>onCellClick(r,c);
+    boardEl.appendChild(cell);
+  }
+}
+
+function calcHighlights(sr,sc){
+  highlights=[];
+  [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dr,dc])=>{
+    const r=sr+dr,c=sc+dc;
+    if(r<0||r>=rows||c<0||c>=cols)return;
+    if(!(ball.r===sr&&ball.c===sc)){
+      if((r===0||r===8)&&goalCols.includes(c))return;
+    }
+    if(board[r][c]==="")highlights.push({r,c});
+  });
+}
+
+function canPass(sr,sc,tr,tc){
+  const dr=Math.sign(tr-sr),dc=Math.sign(tc-sc);
+  if(dr===0&&dc===0)return false;
+  let r=sr+dr,c=sc+dc;
+  while(r!==tr||c!==tc){
+    if(board[r][c]!="")return false;
+    r+=dr;c+=dc;
+  }
+  return true;
+}
+
+function trySandwichSteal(r,c){
+  const br=ball.r,bc=ball.c,team=board[r][c];
+  if(br===r){
+    if(board[r][bc-1]===team&&board[r][bc+1]===team){
+      ball.r=r;ball.c=c;messageEl.textContent="挟んで奪取！";
+    }
+  }
+  if(bc===c){
+    if(board[br-1]&&board[br+1]&&board[br-1][c]===team&&board[br+1][c]===team){
+      ball.r=r;ball.c=c;messageEl.textContent="挟んで奪取！";
+    }
+  }
+}
+
+function onCellClick(r,c){
+  const v=board[r][c];
+  if(!selected){
+    if((turn==="blue"&&v==="B")||(turn==="red"&&v==="R")){
+      selected={r,c};calcHighlights(r,c);
+      messageEl.textContent=(ball.r===r&&ball.c===c)?"パス可能":"移動のみ";
+      render();
+    }
+    return;
+  }
+
+  const sr=selected.r,sc=selected.c,sv=board[sr][sc];
+
+  if(v===sv&&(sr!==r||sc!==c)){
+    if(ball.r===sr&&ball.c===sc&&canPass(sr,sc,r,c)){
+      ball.r=r;ball.c=c;messageEl.textContent="パス成功";
+      checkGoalImmediate();
+      return;
+    }
+    selected=null;highlights=[];render();return;
+  }
+
+  if(highlights.some(h=>h.r===r&&h.c===c)){
+    board[r][c]=sv;board[sr][sc]="";
+    if(ball.r===sr&&ball.c===sc){ball.r=r;ball.c=c;}
+    else trySandwichSteal(r,c);
+
+    checkGoalImmediate();
+    return;
+  }
+
+  selected=null;highlights=[];render();
+}
+
+function checkGoalImmediate(){
+  render();
+  if((ball.r===0&&goalCols.includes(ball.c))||(ball.r===8&&goalCols.includes(ball.c))){
+    endTurn(true);
+  }else{
+    endTurn(false);
+  }
+}
+
+function startSecondHalf(){
+  half=2;minute=45;
+  messageEl.textContent="前半終了";
+  setTimeout(()=>{
+    initBoard("red");
+    turn="red";turnEl.textContent="赤";
+    updateTurnArrow();updateTimeDisplay();render();
+    showBanner("後半キックオフ！",1500);
+  },1500);
+}
+
+function endMatch(){
+  showBanner("試合終了！",2000);
+  messageEl.textContent="試合終了！ "+(blueScore>redScore?"青の勝利":redScore>blueScore?"赤の勝利":"引き分け");
+}
+
+function endTurn(goal){
+  selected=null;highlights=[];
+  render();
+
+  if(goal){
+    const isBlueGoal = (ball.r===0);
+    setTimeout(()=>animateBallToGoal(isBlueGoal?0:8),20);
+    showGoal();
+
+    setTimeout(()=>{
+      if(isBlueGoal){blueScore++;blueScoreEl.textContent=blueScore;}
+      else{redScore++;redScoreEl.textContent=redScore;}
+
+      document.getElementById("statusScore").textContent=`🔵 ${blueScore} - ${redScore} 🔴`;
+      messageEl.textContent=isBlueGoal?"青のゴール！":"赤のゴール！";
+
+      updateTimeDisplay();
+
+      if(half===1 && minute===45){startSecondHalf();return;}
+      if(half===2 && minute===90){endMatch();return;}
+
+      resetAfterGoal(isBlueGoal?"red":"blue");
+    },500);
+
+    return;
+  }
+
+  minute++;updateTimeDisplay();
+  if(minute===45){startSecondHalf();return;}
+  if(minute===90){endMatch();return;}
+
+  turn=turn==="blue"?"red":"blue";
+  turnEl.textContent=turn==="blue"?"青":"赤";
+  updateTurnArrow();
+  render();
+}
+
+function resetAfterGoal(n){
+  setTimeout(()=>{
+    initBoard(n);
+    turn=n;turnEl.textContent=n==="blue"?"青":"赤";
+    updateTurnArrow();messageEl.textContent="";render();
+  },5000);
+}
+
+document.getElementById("rulesBox").onclick=()=>{
+  const c=document.getElementById("rulesContent"),t=document.getElementById("rulesToggleText"),h=c.style.display==="none"||c.style.display==="";
+  c.style.display=h?"block":"none";
+  t.textContent=h?"クリックで閉じる ▲":"クリックで開く ▼";
+};
+
+initBoard("blue");render();updateTimeDisplay();updateTurnArrow();
+showBanner("前半キックオフ！",1500);
+</script>
+</body></html>
